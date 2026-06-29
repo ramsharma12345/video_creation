@@ -31,6 +31,7 @@ from app.models.schema import (
 )
 from app.services import state as sm
 from app.services import task as tm
+from app.services import voice
 from app.utils import file_security, utils
 
 # 认证依赖项
@@ -167,8 +168,27 @@ def create_task(
 def get_all_tasks(request: Request, page: int = Query(1, ge=1), page_size: int = Query(10, ge=1)):
     tasks, total = sm.state.get_all_tasks(page, page_size)
 
+    request_id = base.get_task_id(request)
+    endpoint = config.app.get("endpoint", "").rstrip("/")
+    task_dir = utils.task_dir()
+
+    formatted_tasks = []
+    for task in tasks:
+        response_task = dict(task)
+        if "videos" in task:
+            response_task["videos"] = [
+                _task_file_to_uri(v, endpoint, task_dir, request_id)
+                for v in task["videos"]
+            ]
+        if "combined_videos" in task:
+            response_task["combined_videos"] = [
+                _task_file_to_uri(v, endpoint, task_dir, request_id)
+                for v in task["combined_videos"]
+            ]
+        formatted_tasks.append(response_task)
+
     response = {
-        "tasks": tasks,
+        "tasks": formatted_tasks,
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -398,3 +418,65 @@ async def download_video(request: Request, file_path: str):
         filename=f"{filename}{extension}",
         media_type=f"video/{extension[1:]}",
     )
+
+
+@router.get("/voices", summary="Get all available voices group by TTS provider")
+def get_voices():
+    try:
+        edge_voices = voice.get_all_azure_voices()
+    except Exception as e:
+        logger.error(f"failed to get azure/edge voices: {str(e)}")
+        edge_voices = []
+
+    try:
+        siliconflow_voices = voice.get_siliconflow_voices()
+    except Exception as e:
+        logger.error(f"failed to get siliconflow voices: {str(e)}")
+        siliconflow_voices = []
+
+    try:
+        gemini_voices = voice.get_gemini_voices()
+    except Exception as e:
+        logger.error(f"failed to get gemini voices: {str(e)}")
+        gemini_voices = []
+
+    try:
+        mimo_voices = voice.get_mimo_voices()
+    except Exception as e:
+        logger.error(f"failed to get mimo voices: {str(e)}")
+        mimo_voices = []
+
+    try:
+        chatterbox_voices = voice.get_chatterbox_voices()
+    except Exception as e:
+        logger.error(f"failed to get chatterbox voices: {str(e)}")
+        chatterbox_voices = []
+
+    try:
+        elevenlabs_api_key = config.app.get("elevenlabs_api_key", "")
+        elevenlabs_voices = voice.get_elevenlabs_voices(elevenlabs_api_key) if elevenlabs_api_key else []
+    except Exception as e:
+        logger.error(f"failed to get elevenlabs voices: {str(e)}")
+        elevenlabs_voices = []
+
+    return utils.get_response(200, {
+        "edge": edge_voices,
+        "siliconflow": siliconflow_voices,
+        "gemini": gemini_voices,
+        "mimo": mimo_voices,
+        "chatterbox": chatterbox_voices,
+        "elevenlabs": elevenlabs_voices
+    })
+
+
+@router.get("/fonts", summary="Get all available fonts")
+def get_fonts():
+    font_dir = utils.font_dir()
+    fonts = []
+    if os.path.exists(font_dir):
+        for root, dirs, files in os.walk(font_dir):
+            for file in files:
+                if file.lower().endswith((".ttf", ".otf", ".ttc")):
+                    fonts.append(file)
+    fonts.sort()
+    return utils.get_response(200, fonts)

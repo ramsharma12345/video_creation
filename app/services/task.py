@@ -320,6 +320,19 @@ def generate_final_videos(
 
 
 def start(task_id, params: VideoParams, stop_at: str = "video"):
+    try:
+        return _start(task_id, params, stop_at)
+    except Exception as e:
+        logger.exception(f"task {task_id} failed with exception")
+        sm.state.update_task(
+            task_id,
+            state=const.TASK_STATE_FAILED,
+            progress_description=f"Error: {str(e)}"
+        )
+        return None
+
+
+def _start(task_id, params: VideoParams, stop_at: str = "video"):
     logger.info(f"start task: {task_id}, stop_at: {stop_at}")
     sm.state.update_task(task_id, state=const.TASK_STATE_PROCESSING, progress=5)
 
